@@ -1,0 +1,625 @@
+<script>
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+const svg = document.getElementById("mapSvg");
+const tooltip = document.getElementById("tooltip");
+const jsonInput = document.getElementById("jsonInput");
+const exportJsonBtn = document.getElementById("exportJsonBtn");
+const exportPngBtn = document.getElementById("exportPngBtn");
+const resetBtn = document.getElementById("resetBtn");
+const saveStatus = document.getElementById("saveStatus");
+
+const themeForm = document.getElementById("themeForm");
+const bookForm = document.getElementById("bookForm");
+const bookThemeSelect = document.getElementById("bookThemeSelect");
+const editThemeSelect = document.getElementById("editThemeSelect");
+const editBookSelect = document.getElementById("editBookSelect");
+const deleteThemeBtn = document.getElementById("deleteThemeBtn");
+const deleteBookBtn = document.getElementById("deleteBookBtn");
+
+const DEFAULT_DATA = {
+  nextBookNo: null,
+  themes: [
+    {
+      themeNo: "120",
+      themeName: "言葉などという拙いツールで",
+      color: "#2b3a42",
+      x: 260,
+      y: 250,
+    },
+    {
+      themeNo: "072",
+      themeName: "最後は独りで考える",
+      color: "#8c4a3e",
+      x: 680,
+      y: 250,
+    },
+  ],
+  books: [
+    {
+      bookNo: "0413",
+      themeNo: "120",
+      read: true,
+      title: "",
+      intro: "「書く」ということは「読む」ということからしか生まれない。では日本語を書くこととは、なにを意味するのだろうか。",
+      links: [
+        { to: "0796", label: "では「読む」は？" },
+        { to: "0214", label: "では「描く」は？" },
+      ],
+    },
+    {
+      bookNo: "0823",
+      themeNo: "072",
+      read: true,
+      title: "",
+      intro: "私たちにとって、言語とは、何を意味するのか。",
+      links: [
+        { to: "0413", label: "書くということを（教養書）" },
+        { to: "0237", label: "書くということを（小説）" },
+      ],
+    },
+  ],
+};
+
+let currentData = structuredClone(DEFAULT_DATA);
+
+function setStatus(text) {
+  if (saveStatus) saveStatus.textContent = text;
+}
+
+function normalizeData(raw) {
+  return {
+    nextBookNo: raw?.nextBookNo ?? null,
+    themes: Array.isArray(raw?.themes) ? raw.themes : [],
+    books: Array.isArray(raw?.books) ? raw.books : [],
+  };
+}
+
+function callGas(fnName, ...args) {
+  return new Promise((resolve, reject) => {
+    google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(reject)[fnName](...args);
+  });
+}
+
+async function syncToDrive() {
+  setStatus("Driveへ保存中...");
+  try {
+    const res = await callGas("saveJsonToDrive", currentData);
+    setStatus(`Drive保存済み（${res.updatedAt}）`);
+  } catch (err) {
+    setStatus("Drive保存エラー");
+    alert("Driveへの保存に失敗したよ: " + (err?.message || err));
+  }
+}
+
+async function initFromDrive() {
+  try {
+    const loaded = await callGas("loadJsonFromDrive");
+    currentData = loaded ? normalizeData(loaded) : structuredClone(DEFAULT_DATA);
+    setStatus("Driveから読み込み完了");
+  } catch (err) {
+    currentData = structuredClone(DEFAULT_DATA);
+    setStatus("読込失敗（初期データ表示中）");
+    console.error(err);
+  }
+  renderMap(currentData);
+}
+
+function downloadJson(data, filename = "fukuro-shobo-data.json") {
+  const blob = new Blob([JSON.stringify(data, null, 2)], {
+    type: "application/json;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function syncThemeSelect(data) {
+  const prev = bookThemeSelect.value;
+  bookThemeSelect.innerHTML = "";
+  for (const t of data.themes) {
+    const opt = document.createElement("option");
+    opt.value = t.themeNo;
+    opt.textContent = `${t.themeNo}：${t.themeName}`;
+    bookThemeSelect.appendChild(opt);
+  }
+  if (prev && data.themes.some((t) => t.themeNo === prev)) {
+    bookThemeSelect.value = prev;
+  }
+}
+
+function syncEditSelects(data) {
+  const prevTheme = editThemeSelect.value;
+  editThemeSelect.innerHTML = `<option value="">（新規追加）</option>`;
+  for (const t of data.themes) {
+    const opt = document.createElement("option");
+    opt.value = t.themeNo;
+    opt.textContent = `${t.themeNo}：${t.themeName}`;
+    editThemeSelect.appendChild(opt);
+  }
+  if (data.themes.some((t) => t.themeNo === prevTheme)) {
+    editThemeSelect.value = prevTheme;
+  }
+
+  const prevBook = editBookSelect.value;
+  editBookSelect.innerHTML = `<option value="">（新規追加）</option>`;
+  for (const b of data.books) {
+    const opt = document.createElement("option");
+    opt.value = b.bookNo;
+    opt.textContent = `No. ${b.bookNo}（テーマ ${b.themeNo}）`;
+    editBookSelect.appendChild(opt);
+  }
+  if (data.books.some((b) => b.bookNo === prevBook)) {
+    editBookSelect.value = prevBook;
+  }
+}
+
+function el(tag, attrs = {}, text = "") {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    node.setAttribute(k, v);
+  }
+  if (text) node.textContent = text;
+  return node;
+}
+
+function renderMap(data) {
+  syncThemeSelect(data);
+  syncEditSelects(data);
+
+  const width = 1000;
+  const height = 640;
+  svg.setAttribute("width", width);
+  svg.setAttribute("height", height);
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.innerHTML = "";
+
+  svg.appendChild(el("rect", { x: 0, y: 0, width, height, fill: "#fffdf9" }));
+
+  const defs = el("defs");
+  const addMarker = (id, color) => {
+    const marker = el("marker", {
+      id,
+      viewBox: "0 0 10 10",
+      refX: "8",
+      refY: "5",
+      markerWidth: "6",
+      markerHeight: "6",
+      orient: "auto-start-reverse",
+    });
+    marker.appendChild(el("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: color }));
+    defs.appendChild(marker);
+  };
+  addMarker("arrow-known", "#b0413e");
+  addMarker("arrow-unknown", "#8c8275");
+  addMarker("arrow-next", "#d97706");
+  svg.appendChild(defs);
+
+  const knownBooks = new Map(data.books.map((b) => [b.bookNo, b]));
+  const nodePos = new Map();
+
+  const radius = 135;
+  for (const theme of data.themes) {
+    const books = data.books.filter((b) => b.themeNo === theme.themeNo);
+
+    svg.appendChild(el("circle", {
+      cx: theme.x,
+      cy: theme.y,
+      r: radius,
+      fill: "none",
+      stroke: theme.color || "#888",
+      "stroke-width": 1.5,
+      "stroke-dasharray": "6 6",
+      opacity: 0.45,
+    }));
+
+    svg.appendChild(el("text", {
+      x: theme.x,
+      y: theme.y - 10,
+      "text-anchor": "middle",
+      "font-size": "13",
+      fill: theme.color || "#333",
+      "font-weight": "bold",
+    }, `円環テーマ ${theme.themeNo}`));
+
+    svg.appendChild(el("text", {
+      x: theme.x,
+      y: theme.y + 12,
+      "text-anchor": "middle",
+      "font-size": "12",
+      fill: "#4a423a",
+    }, theme.themeName));
+
+    books.forEach((book, i) => {
+      const count = Math.max(books.length, 1);
+      const angle = (Math.PI * 2 * i) / count - Math.PI / 2;
+      const x = theme.x + radius * Math.cos(angle);
+      const y = theme.y + radius * Math.sin(angle);
+      nodePos.set(book.bookNo, {
+        x,
+        y,
+        bookNo: book.bookNo,
+        themeNo: theme.themeNo,
+        theme,
+        isUnknown: false,
+        intro: book.intro || "",
+        links: book.links || [],
+      });
+    });
+  }
+
+  const unknownMap = new Map();
+  for (const book of data.books) {
+    for (const link of book.links || []) {
+      if (!knownBooks.has(link.to)) {
+        if (!unknownMap.has(link.to)) {
+          unknownMap.set(link.to, { bookNo: link.to, incoming: [] });
+        }
+        unknownMap.get(link.to).incoming.push({
+          from: book.bookNo,
+          label: link.label || "",
+        });
+      }
+    }
+  }
+
+  const unknownList = Array.from(unknownMap.values());
+  if (unknownList.length > 0) {
+    const areaY = 525;
+    svg.appendChild(el("line", {
+      x1: 40, y1: areaY - 55, x2: width - 40, y2: areaY - 55,
+      stroke: "#dfd8c8", "stroke-dasharray": "4 4",
+    }));
+    svg.appendChild(el("text", {
+      x: 50, y: areaY - 34,
+      "font-size": "12", fill: "#7a7267",
+    }, "未読・円環テーマ不明（仮置き）"));
+
+    const gap = Math.min(160, (width - 140) / Math.max(unknownList.length, 1));
+    const startX = (width - gap * (unknownList.length - 1)) / 2;
+
+    unknownList.forEach((item, idx) => {
+      const x = startX + gap * idx;
+      nodePos.set(item.bookNo, {
+        x,
+        y: areaY,
+        bookNo: item.bookNo,
+        themeNo: null,
+        theme: null,
+        isUnknown: true,
+        intro: "",
+        links: [],
+        incoming: item.incoming,
+      });
+    });
+  }
+
+  for (const book of data.books) {
+    const from = nodePos.get(book.bookNo);
+    if (!from) continue;
+
+    for (const link of book.links || []) {
+      const to = nodePos.get(link.to);
+      if (!to) continue;
+
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const offset = 34;
+
+      const x1 = from.x + (dx / dist) * offset;
+      const y1 = from.y + (dy / dist) * offset;
+      const x2 = to.x - (dx / dist) * offset;
+      const y2 = to.y - (dy / dist) * offset;
+
+      const isNextTarget = data.nextBookNo && to.bookNo === data.nextBookNo && to.isUnknown;
+      const isCrossTheme =
+        !to.isUnknown && from.themeNo && to.themeNo && from.themeNo !== to.themeNo;
+
+      const lineAttrs = {
+        x1, y1, x2, y2,
+        stroke: isNextTarget ? "#d97706" : (to.isUnknown ? "#8c8275" : "#b0413e"),
+        "stroke-width": isNextTarget ? 2.6 : (isCrossTheme ? 2.2 : 1.6),
+        "marker-end": isNextTarget ? "url(#arrow-next)" : (to.isUnknown ? "url(#arrow-unknown)" : "url(#arrow-known)"),
+        opacity: isNextTarget ? 1 : 0.85,
+      };
+      if (to.isUnknown && !isNextTarget) {
+        lineAttrs["stroke-dasharray"] = "5 4";
+      }
+      svg.appendChild(el("line", lineAttrs));
+    }
+  }
+
+  const halfW = 46;
+  const halfH = 22;
+
+  for (const node of nodePos.values()) {
+    const g = el("g", { style: "cursor: pointer;" });
+    const isNext = node.isUnknown && data.nextBookNo === node.bookNo;
+
+    const rectAttrs = {
+      x: node.x - halfW,
+      y: node.y - halfH,
+      width: halfW * 2,
+      height: halfH * 2,
+      rx: 4,
+      fill: isNext ? "#fef3c7" : (node.isUnknown ? "#f3f0e8" : "#ffffff"),
+      stroke: isNext ? "#d97706" : (node.isUnknown ? "#9e9689" : (node.theme?.color || "#2c2825")),
+      "stroke-width": isNext ? 2.5 : (node.isUnknown ? 1.5 : 2),
+    };
+    if (node.isUnknown && !isNext) {
+      rectAttrs["stroke-dasharray"] = "4 3";
+    }
+    g.appendChild(el("rect", rectAttrs));
+
+    if (isNext) {
+      g.appendChild(el("rect", {
+        x: node.x - 24,
+        y: node.y - halfH - 16,
+        width: 48,
+        height: 14,
+        rx: 3,
+        fill: "#d97706",
+      }));
+      g.appendChild(el("text", {
+        x: node.x,
+        y: node.y - halfH - 6,
+        "text-anchor": "middle",
+        "font-size": "9",
+        "font-weight": "bold",
+        fill: "#ffffff",
+      }, "NEXT"));
+    }
+
+    g.appendChild(el("text", {
+      x: node.x,
+      y: node.y + 5,
+      "text-anchor": "middle",
+      "font-size": "13",
+      "font-weight": (node.isUnknown && !isNext) ? "normal" : "bold",
+      fill: isNext ? "#92400e" : (node.isUnknown ? "#6e665c" : "#2c2825"),
+    }, `No. ${node.bookNo}`));
+
+    if (node.isUnknown) {
+      g.addEventListener("click", async () => {
+        currentData.nextBookNo = currentData.nextBookNo === node.bookNo ? null : node.bookNo;
+        renderMap(currentData);
+        await syncToDrive();
+      });
+    }
+
+    g.addEventListener("mouseenter", () => {
+      const linksHtml = (node.links || [])
+        .map((l) => `→ No.${l.to}${l.label ? `（${l.label}）` : ""}`)
+        .join("<br>");
+      const incomingHtml = (node.incoming || [])
+        .map((i) => `← No.${i.from}${i.label ? `（${i.label}）` : ""}`)
+        .join("<br>");
+
+      tooltip.innerHTML = `
+        <strong>No. ${node.bookNo}</strong> ${node.isUnknown ? "（未読・テーマ不明）" : `（テーマ ${node.themeNo}）`}<br>
+        ${node.intro ? `<div style="margin:6px 0;">${node.intro}</div>` : ""}
+        ${linksHtml ? `<div style="color:#ffd8a8; margin-top:4px;">${linksHtml}</div>` : ""}
+        ${incomingHtml ? `<div style="color:#d6d0c4; margin-top:4px;">${incomingHtml}</div>` : ""}
+      `;
+      tooltip.style.display = "block";
+    });
+    g.addEventListener("mousemove", (e) => {
+      tooltip.style.left = `${e.clientX + 14}px`;
+      tooltip.style.top = `${e.clientY + 14}px`;
+    });
+    g.addEventListener("mouseleave", () => {
+      tooltip.style.display = "none";
+    });
+
+    svg.appendChild(g);
+  }
+}
+
+themeForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData(themeForm);
+  const themeNo = String(fd.get("themeNo")).trim();
+  const themeName = String(fd.get("themeName")).trim();
+  const color = String(fd.get("color") || "#2b3a42");
+  const x = Number(fd.get("x")) || 260;
+  const y = Number(fd.get("y")) || 250;
+
+  const idx = currentData.themes.findIndex((t) => t.themeNo === themeNo);
+  const nextTheme = { themeNo, themeName, color, x, y };
+  if (idx >= 0) {
+    currentData.themes[idx] = nextTheme;
+  } else {
+    currentData.themes.push(nextTheme);
+  }
+
+  renderMap(currentData);
+  bookThemeSelect.value = themeNo;
+  await syncToDrive();
+});
+
+bookForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData(bookForm);
+  const bookNo = String(fd.get("bookNo")).trim();
+  const themeNo = String(fd.get("themeNo")).trim();
+  const intro = String(fd.get("intro") || "").trim();
+
+  const rawLinks = [
+    {
+      to: String(fd.get("link1To") || "").trim(),
+      label: String(fd.get("link1Label") || "").trim(),
+    },
+    {
+      to: String(fd.get("link2To") || "").trim(),
+      label: String(fd.get("link2Label") || "").trim(),
+    },
+  ];
+  const links = rawLinks.filter((l) => l.to !== "");
+
+  const idx = currentData.books.findIndex((b) => b.bookNo === bookNo);
+  const nextBook = {
+    bookNo,
+    themeNo,
+    read: true,
+    title: idx >= 0 ? (currentData.books[idx].title || "") : "",
+    intro,
+    links,
+  };
+  if (idx >= 0) {
+    currentData.books[idx] = nextBook;
+  } else {
+    currentData.books.push(nextBook);
+  }
+
+  if (currentData.nextBookNo === bookNo) {
+    currentData.nextBookNo = null;
+  }
+
+  renderMap(currentData);
+  bookForm.reset();
+  bookThemeSelect.value = themeNo;
+  await syncToDrive();
+});
+
+editThemeSelect.addEventListener("change", () => {
+  const t = currentData.themes.find((x) => x.themeNo === editThemeSelect.value);
+  if (!t) {
+    themeForm.reset();
+    return;
+  }
+  themeForm.elements.themeNo.value = t.themeNo;
+  themeForm.elements.themeName.value = t.themeName;
+  themeForm.elements.color.value = t.color || "#2b3a42";
+  themeForm.elements.x.value = t.x;
+  themeForm.elements.y.value = t.y;
+});
+
+deleteThemeBtn.addEventListener("click", async () => {
+  const targetNo = editThemeSelect.value || themeForm.elements.themeNo.value.trim();
+  if (!targetNo) return;
+  if (!confirm(`テーマ ${targetNo} を削除する？（紐づく本は残るよ）`)) return;
+
+  currentData.themes = currentData.themes.filter((t) => t.themeNo !== targetNo);
+  themeForm.reset();
+  renderMap(currentData);
+  await syncToDrive();
+});
+
+editBookSelect.addEventListener("change", () => {
+  const b = currentData.books.find((x) => x.bookNo === editBookSelect.value);
+  if (!b) {
+    bookForm.reset();
+    return;
+  }
+  bookForm.elements.bookNo.value = b.bookNo;
+  bookForm.elements.themeNo.value = b.themeNo;
+  bookForm.elements.intro.value = b.intro || "";
+  bookForm.elements.link1To.value = b.links?.[0]?.to || "";
+  bookForm.elements.link1Label.value = b.links?.[0]?.label || "";
+  bookForm.elements.link2To.value = b.links?.[1]?.to || "";
+  bookForm.elements.link2Label.value = b.links?.[1]?.label || "";
+});
+
+deleteBookBtn.addEventListener("click", async () => {
+  const targetNo = editBookSelect.value || bookForm.elements.bookNo.value.trim();
+  if (!targetNo) return;
+  if (!confirm(`No. ${targetNo} を削除する？`)) return;
+
+  currentData.books = currentData.books.filter((b) => b.bookNo !== targetNo);
+  if (currentData.nextBookNo === targetNo) {
+    currentData.nextBookNo = null;
+  }
+  bookForm.reset();
+  renderMap(currentData);
+  await syncToDrive();
+});
+
+jsonInput.addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    currentData = normalizeData(JSON.parse(text));
+    renderMap(currentData);
+    await syncToDrive();
+  } catch (err) {
+    alert("JSONの読み込みに失敗したよ: " + err.message);
+  }
+  jsonInput.value = "";
+});
+
+exportJsonBtn.addEventListener("click", () => {
+  downloadJson(currentData);
+  setStatus("JSONをエクスポートしたよ");
+});
+
+resetBtn.addEventListener("click", async () => {
+  if (!confirm("表示中のデータを初期状態に戻す？")) return;
+  currentData = structuredClone(DEFAULT_DATA);
+  renderMap(currentData);
+  await syncToDrive();
+});
+
+exportPngBtn.addEventListener("click", () => {
+  try {
+    const viewBox = svg.viewBox.baseVal;
+    const width = viewBox && viewBox.width ? viewBox.width : 1000;
+    const height = viewBox && viewBox.height ? viewBox.height : 640;
+
+    const clone = svg.cloneNode(true);
+    clone.setAttribute("xmlns", SVG_NS);
+    clone.setAttribute("width", width);
+    clone.setAttribute("height", height);
+
+    const serializer = new XMLSerializer();
+    const svgStr = serializer.serializeToString(clone);
+    const svgBlob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+
+    const img = new Image();
+    img.onload = () => {
+      const scale = 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = width * scale;
+      canvas.height = height * scale;
+
+      const ctx = canvas.getContext("2d");
+      ctx.scale(scale, scale);
+      ctx.drawImage(img, 0, 0, width, height);
+      URL.revokeObjectURL(url);
+
+      canvas.toBlob((pngBlob) => {
+        if (!pngBlob) {
+          alert("PNGへの変換に失敗したよ");
+          return;
+        }
+        const pngUrl = URL.createObjectURL(pngBlob);
+        const a = document.createElement("a");
+        a.href = pngUrl;
+        a.download = "fukuro-shobo-map.png";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
+      }, "image/png");
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      alert("SVGの読み込みでコケたみたい。コンソールも見てみて！");
+    };
+
+    img.src = url;
+  } catch (err) {
+    alert("画像出力でエラーが出たよ: " + err.message);
+  }
+});
+
+initFromDrive();
+</script>

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>梟書茶房 円環マップ</title>
+  <?!= include("style"); ?>
+</head>
+<body>
+  <div class="toolbar">
+    <label class="file-label">
+      JSONを読み込む
+      <input type="file" id="jsonInput" accept=".json" />
+    </label>
+    <button type="button" id="exportJsonBtn">JSONをエクスポート</button>
+    <button type="button" id="exportPngBtn">PNG画像で保存</button>
+    <button type="button" id="resetBtn">初期データに戻す</button>
+    <span class="status-note" id="saveStatus">Driveから読み込み中...</span>
+  </div>
+
+  <details class="editor-details">
+    <summary>編集パネルを開く（テーマ・既読本の追加／編集／削除）</summary>
+    <div class="forms">
+      <form class="panel" id="themeForm">
+        <h2>円環テーマを追加・編集</h2>
+        <div class="row">
+          <label>既存テーマを選択
+            <select id="editThemeSelect">
+              <option value="">（新規追加）</option>
+            </select>
+          </label>
+          <button type="button" id="deleteThemeBtn">削除</button>
+        </div>
+        <div class="row">
+          <label>テーマNo
+            <input type="text" name="themeNo" placeholder="例: 120" required />
+          </label>
+          <label>色
+            <input type="color" name="color" value="#2b3a42" />
+          </label>
+        </div>
+        <div class="row">
+          <label>テーマ名
+            <input type="text" name="themeName" placeholder="例: 言葉などという拙いツールで" required />
+          </label>
+        </div>
+        <div class="row">
+          <label>中心X
+            <input type="number" name="x" value="260" />
+          </label>
+          <label>中心Y
+            <input type="number" name="y" value="250" />
+          </label>
+        </div>
+        <button type="submit">テーマを保存</button>
+      </form>
+
+      <form class="panel" id="bookForm">
+        <h2>既読本を追加・編集</h2>
+        <div class="row">
+          <label>既存の本を選択
+            <select id="editBookSelect">
+              <option value="">（新規追加）</option>
+            </select>
+          </label>
+          <button type="button" id="deleteBookBtn">削除</button>
+        </div>
+        <div class="row">
+          <label>本No
+            <input type="text" name="bookNo" placeholder="例: 0413" required />
+          </label>
+          <label>円環テーマ
+            <select name="themeNo" id="bookThemeSelect" required></select>
+          </label>
+        </div>
+        <div class="row">
+          <label>紹介文
+            <textarea name="intro" placeholder="カバー裏の紹介文など"></textarea>
+          </label>
+        </div>
+        <div class="row">
+          <label>つながり1：No
+            <input type="text" name="link1To" placeholder="例: 0796" />
+          </label>
+          <label>つながり1：文言
+            <input type="text" name="link1Label" placeholder="例: では「読む」は？" />
+          </label>
+        </div>
+        <div class="row">
+          <label>つながり2：No
+            <input type="text" name="link2To" placeholder="例: 0214" />
+          </label>
+          <label>つながり2：文言
+            <input type="text" name="link2Label" placeholder="例: では「描く」は？" />
+          </label>
+        </div>
+        <div class="hint">※既存の本Noを入れると上書き更新になるよ</div>
+        <button type="submit">本を保存</button>
+      </form>
+    </div>
+  </details>
+
+  <div class="canvas-wrap">
+    <svg id="mapSvg" width="1000" height="640" viewBox="0 0 1000 640" xmlns="http://www.w3.org/2000/svg"></svg>
+  </div>
+
+  <div id="tooltip"></div>
+
+  <?!= include("app"); ?>
+</body>
+</html>
