@@ -172,14 +172,69 @@ function renderMap(data) {
   syncThemeSelect(data);
   syncEditSelects(data);
 
-  const width = 1000;
-  const height = 640;
+  const themeAreaWidth = 980;
+  const unreadLaneWidth = 280;
+  const radius = 135;
+
+  const knownBooks = new Map(data.books.map((b) => [b.bookNo, b]));
+  const nodePos = new Map();
+
+  const unknownMap = new Map();
+  for (const book of data.books) {
+    for (const link of book.links || []) {
+      if (!knownBooks.has(link.to)) {
+        if (!unknownMap.has(link.to)) {
+          unknownMap.set(link.to, { bookNo: link.to, incoming: [] });
+        }
+        unknownMap.get(link.to).incoming.push({
+          from: book.bookNo,
+          label: link.label || "",
+        });
+      }
+    }
+  }
+  const unknownList = Array.from(unknownMap.values());
+
+  const laneStartY = 110;
+  const laneStepY = 96;
+  const maxThemeBottom = data.themes.reduce(
+    (max, t) => Math.max(max, (Number(t.y) || 0) + radius + 45),
+    0
+  );
+  const maxThemeRight = data.themes.reduce(
+    (max, t) => Math.max(max, (Number(t.x) || 0) + radius + 55),
+    0
+  );
+
+  const width = Math.max(
+    themeAreaWidth + unreadLaneWidth,
+    Math.ceil(maxThemeRight + unreadLaneWidth)
+  );
+  const dividerX = width - unreadLaneWidth;
+
+  const unreadBottom =
+    unknownList.length > 0 ? laneStartY + unknownList.length * laneStepY : 0;
+  const height = Math.max(640, Math.ceil(Math.max(maxThemeBottom, unreadBottom) + 40));
+
   svg.setAttribute("width", width);
   svg.setAttribute("height", height);
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.innerHTML = "";
 
   svg.appendChild(el("rect", { x: 0, y: 0, width, height, fill: "#fffdf9" }));
+
+  if (unknownList.length > 0) {
+    svg.appendChild(el("line", {
+      x1: dividerX, y1: 24,
+      x2: dividerX, y2: height - 24,
+      stroke: "#dfd8c8", "stroke-dasharray": "5 5",
+    }));
+    svg.appendChild(el("text", {
+      x: dividerX + unreadLaneWidth / 2, y: 52,
+      "text-anchor": "middle",
+      "font-size": "12", fill: "#7a7267",
+    }, "未読レーン"));
+  }
 
   const defs = el("defs");
   const addMarker = (id, color) => {
@@ -200,10 +255,6 @@ function renderMap(data) {
   addMarker("arrow-next", "#d97706");
   svg.appendChild(defs);
 
-  const knownBooks = new Map(data.books.map((b) => [b.bookNo, b]));
-  const nodePos = new Map();
-
-  const radius = 135;
   for (const theme of data.themes) {
     const books = data.books.filter((b) => b.themeNo === theme.themeNo);
 
@@ -253,41 +304,12 @@ function renderMap(data) {
     });
   }
 
-  const unknownMap = new Map();
-  for (const book of data.books) {
-    for (const link of book.links || []) {
-      if (!knownBooks.has(link.to)) {
-        if (!unknownMap.has(link.to)) {
-          unknownMap.set(link.to, { bookNo: link.to, incoming: [] });
-        }
-        unknownMap.get(link.to).incoming.push({
-          from: book.bookNo,
-          label: link.label || "",
-        });
-      }
-    }
-  }
-
-  const unknownList = Array.from(unknownMap.values());
   if (unknownList.length > 0) {
-    const areaY = 525;
-    svg.appendChild(el("line", {
-      x1: 40, y1: areaY - 55, x2: width - 40, y2: areaY - 55,
-      stroke: "#dfd8c8", "stroke-dasharray": "4 4",
-    }));
-    svg.appendChild(el("text", {
-      x: 50, y: areaY - 34,
-      "font-size": "12", fill: "#7a7267",
-    }, "未読・円環テーマ不明（仮置き）"));
-
-    const gap = Math.min(160, (width - 140) / Math.max(unknownList.length, 1));
-    const startX = (width - gap * (unknownList.length - 1)) / 2;
-
+    const laneCenterX = dividerX + unreadLaneWidth / 2;
     unknownList.forEach((item, idx) => {
-      const x = startX + gap * idx;
       nodePos.set(item.bookNo, {
-        x,
-        y: areaY,
+        x: laneCenterX,
+        y: laneStartY + idx * laneStepY,
         bookNo: item.bookNo,
         themeNo: null,
         theme: null,
@@ -402,7 +424,7 @@ function renderMap(data) {
         .join("<br>");
 
       tooltip.innerHTML = `
-        <strong>No. ${node.bookNo}</strong> ${node.isUnknown ? "（未読・テーマ不明）" : `（テーマ ${node.themeNo}）`}<br>
+        <strong>No. ${node.bookNo}</strong> ${node.isUnknown ? "（未読）" : `（テーマ ${node.themeNo}）`}<br>
         ${node.intro ? `<div style="margin:6px 0;">${node.intro}</div>` : ""}
         ${linksHtml ? `<div style="color:#ffd8a8; margin-top:4px;">${linksHtml}</div>` : ""}
         ${incomingHtml ? `<div style="color:#d6d0c4; margin-top:4px;">${incomingHtml}</div>` : ""}
